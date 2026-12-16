@@ -52,19 +52,20 @@ export async function analyzeWithBob({ apiKey, files }) {
     const prompt = `${INSTRUCTIONS}\n\nThe log files are:\n${files.map((f) => `- @logs/${f.name}`).join('\n')}\n` +
       'If any file was not fully inlined, read it completely with your file tools before answering.';
 
-    const args = ['run', '--workspace', workspace, '--mode', 'ask', '--format', 'stream-json',
+    const args = ['run', '--workspace', workspace, '--mode', 'ask', '--format', 'json',
       '--max-turns', '20', '--disable-mcp', '--disable-subagents', '--disable-tool-groups', 'execute',
       '--trust', '--accept-license', prompt];
 
     const { stdout, stderr, code } = await run(BOB_BIN, args, { cwd: workspace, env: { ...process.env, BOB_API_KEY: apiKey } });
-    return { ...parseBobStream(stdout, stderr, code), warnings: [] };
+    return { ...parseBobOutput(stdout, stderr, code), warnings: [] };
   } finally {
     await rm(workspace, { recursive: true, force: true });
   }
 }
 
-// stream-json is NDJSON; the final `result` event carries `last_message`.
-export function parseBobStream(stdout, stderr = '', code = 0) {
+// `--format json` prints one result object whose `last_message` is the full final assistant message.
+// (stream-json's result event has no last_message and only streams text in small chunks.)
+export function parseBobOutput(stdout, stderr = '', code = 0) {
   const events = [];
   for (const line of stdout.split('\n')) {
     try { events.push(JSON.parse(line)); } catch { /* ignore non-JSON lines */ }
@@ -72,17 +73,12 @@ export function parseBobStream(stdout, stderr = '', code = 0) {
   const result = events.findLast((e) => e?.type === 'result');
   const errors = events.filter((e) => e?.type === 'error').map((e) => e.message).filter(Boolean);
 
-  let text = result?.last_message;
-  if (text && typeof text !== 'string') text = text.content ?? JSON.stringify(text, null, 2);
-  if (!text) {
-    // Fallback: last assistant message.
-    text = events.findLast((e) => e?.type === 'message' && e.role === 'assistant' && !e.isReasoning)?.content;
-  }
-  if (!text) {
+  const text = result?.last_message;
+  if (typeof text !== 'string' || !text) {
     const detail = [...errors, stderr.trim().slice(-1000) || stdout.trim().slice(-300)].filter(Boolean).join('\n');
     throw new Error(`Bob returned no result (exit code ${code}).\n${detail}`);
   }
-  return { text, stats: result?.stats, notes: errors };
+  return { text, stats: result.stats, notes: errors };
 }
 
 export async function analyzeWithVllm({ endpoint, model, token, files }) {

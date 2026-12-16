@@ -16,13 +16,12 @@ const fakeBob = join(fakeDir, 'bob');
 await writeFile(fakeBob, `#!/usr/bin/env bash
 [ "$BOB_API_KEY" = "secret-key" ] || { echo '{"type":"error","severity":"fatal","message":"bad key"}'; exit 1; }
 files=$(ls logs | tr '\\n' ',')
-echo '{"type":"message","role":"assistant","content":"thinking"}'
 echo "{\\"type\\":\\"result\\",\\"status\\":\\"success\\",\\"stats\\":{\\"turns\\":1},\\"last_message\\":\\"## Root cause\\\\nfiles=$files\\"}"
 `);
 await chmod(fakeBob, 0o755);
 process.env.BOB_BIN = fakeBob;
 
-const { analyzeWithBob, analyzeWithVllm, parseBobStream, UserError } = await import('./analyzer.js');
+const { analyzeWithBob, analyzeWithVllm, parseBobOutput, UserError } = await import('./analyzer.js');
 const { server } = await import('./server.js');
 
 test('bob: runs CLI with key and files staged in workspace', async () => {
@@ -41,10 +40,11 @@ test('bob: file names are sanitized (no path traversal)', async () => {
   assert.match(r.text, /files=passwd,/);
 });
 
-test('parseBobStream falls back to last assistant message', () => {
-  const out = '{"type":"message","role":"assistant","content":"hi"}\nnot json\n';
-  assert.equal(parseBobStream(out).text, 'hi');
-  assert.throws(() => parseBobStream('', 'boom', 1), /no result/);
+test('parseBobOutput returns the full last_message and rejects missing results', () => {
+  const out = 'noise\n{"type":"result","status":"success","stats":{},"last_message":"full\\nanalysis"}\n';
+  assert.equal(parseBobOutput(out).text, 'full\nanalysis');
+  assert.throws(() => parseBobOutput('{"type":"message","role":"assistant","content":"chunk"}'), /no result/);
+  assert.throws(() => parseBobOutput('', 'boom', 1), /no result/);
 });
 
 function fakeVllm(handler) {
