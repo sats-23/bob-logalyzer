@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Log Analyzer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#f4f4f4; --card:#fff; --border:#d0d0d0; --text:#161616; --muted:#6f6f6f; --accent:#0f62fe; --err:#da1e28; --warn:#8e6a00; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,"Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:16px 24px; background:#161616; color:#fff; }
+  header h1 { margin:0; font-size:18px; font-weight:600; }
+  main { max-width:1400px; margin:0 auto; padding:24px; }
+  .card { background:var(--card); border:1px solid var(--border); padding:16px; margin-bottom:16px; }
+  h2 { margin:0 0 12px; font-size:15px; }
+  #drop { border:2px dashed var(--border); padding:24px; text-align:center; color:var(--muted); cursor:pointer; }
+  #drop.over { border-color:var(--accent); color:var(--accent); }
+  #files { list-style:none; margin:12px 0 0; padding:0; }
+  #files li { display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid var(--border); }
+  #files button { border:0; background:none; color:var(--err); cursor:pointer; }
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:900px) { .cols { grid-template-columns:1fr; } }
+  label { display:block; margin:8px 0 2px; font-size:12px; color:var(--muted); }
+  input[type=text], input[type=password] { width:100%; padding:8px; border:1px solid var(--border); font:inherit; }
+  button.run { margin-top:12px; padding:8px 16px; background:var(--accent); color:#fff; border:0; font:inherit; cursor:pointer; }
+  button.run:disabled { background:#a8a8a8; cursor:not-allowed; }
+  .out { margin-top:16px; border-top:1px solid var(--border); padding-top:12px; min-height:40px; overflow-wrap:anywhere; }
+  .out h2 { margin:16px 0 4px; font-size:14px; }
+  .out pre, .out code { background:#f4f4f4; font-family:ui-monospace,Menlo,monospace; font-size:12px; }
+  .out pre { padding:8px; overflow-x:auto; white-space:pre-wrap; }
+  .out code { padding:1px 4px; }
+  .err { color:var(--err); white-space:pre-wrap; }
+  .warn { color:var(--warn); font-size:12px; }
+  .meta { color:var(--muted); font-size:12px; margin-top:8px; }
+  .hint { color:var(--muted); font-size:12px; margin:4px 0 0; }
+</style>
+</head>
+<body>
+<header><h1>Log Analyzer: find the component behind the real issue</h1></header>
+<main>
+  <section class="card">
+    <h2>1. Log files (shared by both approaches)</h2>
+    <div id="drop">Drop log files here, or click to select</div>
+    <input id="picker" type="file" multiple hidden>
+    <ul id="files"></ul>
+  </section>
+
+  <div class="cols">
+    <section class="card">
+      <h2>Option 1: Bob (files passed directly)</h2>
+      <label for="bobKey">Bob API key (Inference scope)</label>
+      <input id="bobKey" type="password" autocomplete="off">
+      <p class="hint">Used for this request only. Not stored.</p>
+      <button class="run" id="bobRun" disabled>Analyze with Bob</button>
+      <div class="out" id="bobOut"></div>
+    </section>
+
+    <section class="card">
+      <h2>Option 2: vLLM (OpenAI-compatible endpoint)</h2>
+      <label for="vEndpoint">Endpoint base URL</label>
+      <input id="vEndpoint" type="text" placeholder="http://host:8000/v1">
+      <label for="vModel">Model name</label>
+      <input id="vModel" type="text" placeholder="e.g. meta-llama/Llama-3.1-70B-Instruct">
+      <label for="vToken">Bearer token (optional)</label>
+      <input id="vToken" type="password" autocomplete="off">
+      <p class="hint">Used for this request only. Not stored.</p>
+      <button class="run" id="vRun" disabled>Analyze with vLLM</button>
+      <div class="out" id="vOut"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const files = []; // {name, content}
+
+function renderFiles() {
+  $('files').innerHTML = '';
+  files.forEach((f, i) => {
+    const li = document.createElement('li');
+    const span = document.createElement('span');
+    span.textContent = `${f.name} (${(f.content.length / 1024).toFixed(1)} KB)`;
+    const rm = document.createElement('button');
+    rm.textContent = 'remove';
+    rm.onclick = () => { files.splice(i, 1); renderFiles(); };
+    li.append(span, rm);
+    $('files').append(li);
+  });
+  updateButtons();
+}
+
+function updateButtons() {
+  $('bobRun').disabled = !files.length || !$('bobKey').value;
+  $('vRun').disabled = !files.length || !$('vEndpoint').value || !$('vModel').value;
+}
+['bobKey', 'vEndpoint', 'vModel'].forEach((id) => $(id).addEventListener('input', updateButtons));
+
+async function addFiles(list) {
+  for (const file of list) {
+    files.push({ name: file.name, content: await file.text() });
+  }
+  renderFiles();
+}
+$('drop').onclick = () => $('picker').click();
+$('picker').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+$('drop').ondragover = (e) => { e.preventDefault(); $('drop').classList.add('over'); };
+$('drop').ondragleave = () => $('drop').classList.remove('over');
+$('drop').ondrop = (e) => { e.preventDefault(); $('drop').classList.remove('over'); addFiles(e.dataTransfer.files); };
+
+// Minimal, safe Markdown: everything is HTML-escaped first, then a few patterns are restored.
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function md(src) {
+  const inline = (s) => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  const out = [];
+  let inCode = false, inList = false;
+  const closeList = () => { if (inList) { out.push('</ul>'); inList = false; } };
+  for (const line of src.split('\n')) {
+    if (line.trim().startsWith('```')) {
+      closeList();
+      out.push(inCode ? '</pre>' : '<pre>'); inCode = !inCode; continue;
+    }
+    if (inCode) { out.push(esc(line) + '\n'); continue; }
+    const h = line.match(/^#{1,6}\s+(.*)/);
+    const li = line.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/);
+    if (h) { closeList(); out.push(`<h2>${inline(h[1])}</h2>`); }
+    else if (li) { if (!inList) { out.push('<ul>'); inList = true; } out.push(`<li>${inline(li[1])}</li>`); }
+    else if (line.trim()) { closeList(); out.push(`<p>${inline(line)}</p>`); }
+  }
+  closeList();
+  if (inCode) out.push('</pre>');
+  return out.join('');
+}
+
+async function analyze(url, payload, btn, outEl) {
+  btn.disabled = true;
+  outEl.innerHTML = '<p>Analyzing... this can take a minute or two.</p>';
+  const t0 = performance.now();
+  try {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, files }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    outEl.innerHTML = md(data.text)
+      + (data.warnings || []).map((w) => `<p class="warn">${esc(w)}</p>`).join('')
+      + `<div class="meta">Completed in ${secs}s${data.stats ? ' · ' + esc(JSON.stringify(data.stats)) : ''}</div>`;
+  } catch (e) {
+    outEl.innerHTML = `<div class="err">${esc(e.message)}</div>`;
+  } finally {
+    updateButtons();
+  }
+}
+
+$('bobRun').onclick = () => analyze('/api/analyze/bob', { apiKey: $('bobKey').value }, $('bobRun'), $('bobOut'));
+$('vRun').onclick = () => analyze('/api/analyze/vllm', { endpoint: $('vEndpoint').value, model: $('vModel').value, token: $('vToken').value }, $('vRun'), $('vOut'));
+</script>
+</body>
+</html>
