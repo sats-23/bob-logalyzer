@@ -44,5 +44,6 @@ export const server = http.createServer(async (req, res) => {
 });
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  server.listen(PORT, '127.0.0.1', () => console.log(`Log analyzer: http://127.0.0.1:${PORT}`));
+  const HOST = process.env.HOST || '127.0.0.1';
+  server.listen(PORT, HOST, () => console.log(`Log analyzer: http://${HOST}:${PORT}`));
 }
