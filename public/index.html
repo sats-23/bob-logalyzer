@@ -96,7 +96,7 @@ function updateButtons() {
 ['bobKey', 'vEndpoint', 'vModel'].forEach((id) => $(id).addEventListener('input', updateButtons));
 
 async function addFiles(list) {
-  for (const file of list) {
+  for (const file of Array.from(list || [])) {
     files.push({ name: file.name, content: await file.text() });
   }
   renderFiles();
